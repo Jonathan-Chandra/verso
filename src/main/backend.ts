@@ -19,6 +19,8 @@ export function startBackend() {
     return child
 }
 
+
+
 export async function waitForHealth(): Promise<boolean> {
     const deadline = Date.now() + 10000 // 10 seconds
     while (Date.now() < deadline) {

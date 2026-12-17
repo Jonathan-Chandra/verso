@@ -3,6 +3,9 @@ import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { startBackend, waitForHealth } from './backend'
+import { ChildProcess } from 'child_process'
+
+let backend: ChildProcess | null = null
 
 function createWindow(): void {
   // Create the browser window.
@@ -41,7 +44,7 @@ function createWindow(): void {
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(async () => {
   try {
-    startBackend()
+    backend = startBackend()
     await waitForHealth()
   }
   catch(error) {
@@ -83,3 +86,6 @@ app.on('window-all-closed', () => {
 
 // In this file you can include the rest of your app's specific main process
 // code. You can also put them in separate files and require them here.
+app.on('will-quit', () => {
+  backend?.kill()
+})
