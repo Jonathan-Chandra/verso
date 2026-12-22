@@ -31,8 +31,14 @@ Renderer (src/renderer, React 19 + Chakra UI v3) ──── (not wired up yet)
   kills the backend on `will-quit`.
 - **Backend launcher** `src/main/backend.ts`: spawns `backend/.venv/Scripts/verso.exe --port 8000`.
   That path only works on Windows in dev.
-- **Backend entry** `backend/src/verso/__init__.py:main`: parses `--port`, starts the parent-death
-  watchdog thread, runs Sanic in single-process mode.
+- **Backend entry** `backend/src/verso/__init__.py:main`: parses `--port` and `--db-path` (both
+  required), calls `create_app(db_path)`, starts the parent-death watchdog thread, runs Sanic in
+  single-process mode.
+- **App factory** `backend/src/verso/app.py:create_app(db_path)`: a `before_server_start` listener
+  creates the engine, runs `Base.metadata.create_all` (until Alembic), and stores
+  `app.ctx.engine` and `app.ctx.Session` (a `sessionmaker`). `after_server_stop` disposes the
+  engine, but only on a normal stop (Ctrl+C): the watchdog's `os._exit(0)` skips listeners, so a
+  `-wal` file is left behind. That's safe; SQLite recovers it on the next open.
 - **Watchdog** `backend/src/verso/host/watchdog.py`: blocks on stdin and exits on EOF, so the backend
   dies when Electron dies (stdin is a pipe from `spawn`). A neat trick; keep it.
 - **DB layer** `backend/src/verso/adapters/db/`: `engine.py` (SQLite with WAL and foreign keys),
@@ -60,8 +66,11 @@ Checks:
 ```bash
 npm run lint && npm run typecheck
 cd backend && uv run ruff check src && uv run pyright && uv run pytest
-uv run verso --port 8000    # run the backend alone (the watchdog waits on stdin; Ctrl+Z/Ctrl+D or close it to stop)
+uv run verso --port 8000 --db-path ./dev.sqlite   # run the backend alone (from backend/)
 ```
+
+Running the backend alone: the watchdog waits on stdin, so Ctrl+Z then Enter (Windows) or Ctrl+D
+(Mac/Linux) stops it. `*.sqlite*` and `*.db` files are git-ignored, so a local `dev.sqlite` is safe.
 
 Note: `node_modules/`, `out/` and `backend/.venv/` are not in git, so run the install steps after
 every fresh clone.
@@ -82,10 +91,10 @@ Ordered roughly by priority. Tick them off here as they get fixed.
 - [ ] **Health check result is ignored.** `src/main/index.ts:48`: `waitForHealth()` returns `false` on
       timeout but never throws, so the `catch` never runs and the window opens with a dead backend.
       Also, `app.quit()` doesn't stop the rest of the `whenReady` callback; `return` after it.
-- [ ] **`engine.py` type mismatch.** `create_db_engine(db_path: str)` calls `db_path.parent`, which
-      only exists on `Path` (re-add `from pathlib import Path`, which `ruff --fix` removed). Also, nothing calls `create_engine`/`create_all` yet, and the DB file's
-      location isn't decided (should be the OS app-data dir: pass `app.getPath('userData')` from
-      Electron as a CLI arg).
+- [ ] **Electron doesn't pass `--db-path`.** The backend now requires it, so `npm run dev` can't
+      start the backend until `src/main/backend.ts` adds `'--db-path', dbPath` to the `spawn` args,
+      with `dbPath = join(app.getPath('userData'), 'verso.sqlite')` (or `verso-dev.sqlite` when
+      `!app.isPackaged`; see "Decisions made").
 - [ ] **The renderer can't reach the backend.** The CSP in `src/renderer/index.html` is
       `default-src 'self'`, which blocks `fetch('http://localhost:8000')`. Decide on an approach
       (see "Decisions to make") before working around it.
@@ -126,8 +135,25 @@ Ordered roughly by priority. Tick them off here as they get fixed.
 - [ ] `verso/host/` has no `__init__.py` (it works as a namespace package, but is inconsistent).
 - [ ] `pyproject.toml` description is still "Add your description here"; `backend/README.md` is
       empty.
-- [ ] No tests yet. Start with the DB layer (in-memory SQLite) and route tests with Sanic's test
-      client (`sanic-testing`).
+- [ ] No tests yet. Start with the DB layer and route tests with Sanic's test client
+      (`sanic-testing`). `create_app` takes a file path, so use pytest's `tmp_path / "test.sqlite"`
+      (a real file also exercises WAL mode and the `mkdir`).
+
+## Decisions made
+
+- **DB location (2026-12-22):** Electron chooses the path and passes it as `--db-path`:
+  `app.getPath('userData')/verso.sqlite`, or `verso-dev.sqlite` in dev (`!app.isPackaged`) so dev
+  runs never touch real data. Not next to the app (not writable when installed) and not in synced
+  folders (Dropbox/OneDrive can corrupt SQLite in WAL mode). The `userData` folder is named after the
+  app, so **fix `productName`/`appId` before anyone has real data**, or the DB will seem to vanish.
+  Thumbnails will go in `userData/thumbnails/` later.
+- **DB access in Sanic (2026-12-22):** synchronous SQLAlchemy (not async). Engine and `sessionmaker`
+  live on `app.ctx`; each route opens its own short session (`with request.app.ctx.Session() as s:`,
+  or `Session.begin()` for writes, which commits/rolls back for you). No shared session, no
+  per-request middleware. Anything slow (scans, hashing, ExifTool) goes off the event loop with
+  `await asyncio.to_thread(...)`.
+- **`File.sha256` and `File.mime_type` may be empty (2026-12-22):** e.g. a file row is saved before
+  it's hashed. Duplicate detection must skip files with no hash (SQL `NULL = NULL` is never true).
 
 ## Decisions to make (open)
 
@@ -178,9 +204,10 @@ Ordered roughly by priority. Tick them off here as they get fixed.
   tables, every relationship between them names its `foreign_keys` (as a string on the `Asset`
   side). Fixed the `app.py` import crash and the column-type `Enum`. Every column's type now
   matches its nullability (`| None` exactly when nullable).
-  **Decided:** `File.sha256` and `File.mime_type` may be empty (e.g. a file row is saved before it's
-  hashed). Duplicate detection must skip files with no hash, and SQL `NULL = NULL` is never true,
-  so unhashed files never match each other.
+  Backend now opens the DB on startup (`--db-path`, `create_app(db_path)`, engine/sessionmaker on
+  `app.ctx`). Tested by running it on a scratch DB: `/health` OK, `assets`/`files` tables with all
+  three FKs, WAL mode, `foreign_keys=1`; exits when stdin closes. pyright clean. Decisions recorded
+  under "Decisions made". Next: Electron must pass `--db-path`.
   Python errors weren't showing in VS Code because no Python extension was installed and
   `backend/.venv` didn't exist on that machine; added the VS Code Python settings and extension
   recommendations.

@@ -6,3 +6,10 @@ out
 *.log*
 __pycache__/
 .venv/
+
+# SQLite databases (incl. -wal, -shm and -journal files)
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+*.db-journal

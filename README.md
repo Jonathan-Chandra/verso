@@ -39,7 +39,7 @@ Found in the 2026-12-17 review. Details live in `CLAUDE.md`.
 ### Blocking
 - [ ] Register the `library` blueprint in `app.py`
 - [ ] Handle the `waitForHealth()` result in `src/main/index.ts`: it returns `false` instead of throwing, so the window opens with a dead backend; `return` after `app.quit()`
-- [ ] `engine.py`: change the `db_path` type to `Path`; create the DB in the user-data dir passed in from Electron
+- [ ] Electron must pass `--db-path` (the user-data dir) when it starts the backend; the backend requires it now
 - [ ] Renderer can't reach the backend (the CSP `default-src 'self'` blocks it): route calls through IPC → main, and add a per-launch auth token
 
 ### Schema

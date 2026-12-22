@@ -1,7 +1,9 @@
+from pathlib import Path
+
 from sqlalchemy import URL, Engine, create_engine, event
 
 
-def create_db_engine(db_path: str) -> Engine:
+def create_db_engine(db_path: Path) -> Engine:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     engine = create_engine(URL.create("sqlite", database=str(db_path)))
     
