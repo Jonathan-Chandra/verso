@@ -36,7 +36,12 @@ Renderer (src/renderer, React 19 + Chakra UI v3) ──── (not wired up yet)
 - **Watchdog** `backend/src/verso/host/watchdog.py`: blocks on stdin and exits on EOF, so the backend
   dies when Electron dies (stdin is a pipe from `spawn`). A neat trick; keep it.
 - **DB layer** `backend/src/verso/adapters/db/`: `engine.py` (SQLite with WAL and foreign keys),
-  `models.py` (`Asset`, `File`), `photo_store.py` (empty).
+  `models/` package, `photo_store.py` (empty). The models package has one file per model:
+  `base.py` (`Base`), `enums.py`, `asset.py`, `file.py`. **`models/__init__.py` must import every
+  model** (otherwise its table isn't registered and string relationships don't resolve), and
+  other code imports from `verso.adapters.db.models`, not from the individual files. Models refer to
+  each other with string names in `relationship()` and import each other only under
+  `if TYPE_CHECKING:`, which avoids circular imports.
 - **Routes** `backend/src/verso/routes/`: `health.py` works; `library.py` is an empty blueprint.
 
 Tooling: electron-vite, Electron 44, Vite 8, TypeScript 5.9, ESLint 9 and Prettier (2 spaces, single
@@ -61,36 +66,34 @@ uv run verso --port 8000    # run the backend alone (the watchdog waits on stdin
 Note: `node_modules/`, `out/` and `backend/.venv/` are not in git, so run the install steps after
 every fresh clone.
 
+VS Code: install the recommended extensions (Python + Pylance, Ruff, ESLint; listed in
+`.vscode/extensions.json`). Python errors only show in the Problems tab once those are installed
+**and** `uv sync` has created `backend/.venv`. `.vscode/settings.json` points Pylance at that venv
+(Windows path) and sets type checking to `standard`, the same as the CLI `pyright`.
+
 ## Known issues (found in the 2026-12-17 scan)
 
 Ordered roughly by priority. Tick them off here as they get fixed.
 
 ### Blocking: the app can't run correctly yet
-- [ ] **Backend crashes on import.** `backend/src/verso/app.py:3-4` imports `verso.host.routes`, but
-      routes live in `verso/routes/`. Confirmed: `ModuleNotFoundError`. `library.bp` is imported but
-      never registered, either.
+- [ ] **`library` blueprint not registered.** The import crash in `app.py` is fixed (it now imports
+      from `verso.routes`), but only `health.bp` is registered. Import `library` too and call
+      `app.blueprint(library.bp)`.
 - [ ] **Health check result is ignored.** `src/main/index.ts:48`: `waitForHealth()` returns `false` on
       timeout but never throws, so the `catch` never runs and the window opens with a dead backend.
       Also, `app.quit()` doesn't stop the rest of the `whenReady` callback; `return` after it.
-- [ ] **`models.py` uses the wrong `Enum`.** `models.py:3` imports `Enum` from SQLAlchemy and uses it
-      as the base class for `MediaType`, `Role` and the others. Python enums must subclass
-      `enum.Enum`; the SQLAlchemy `Enum(...)` is only the *column type*. Keep the two apart
-      (`import enum` and `from sqlalchemy import Enum as SAEnum`, for example).
-- [ ] **`Mapped[dict]` has no default SQL type.** `File.raw_metadata` needs `mapped_column(JSON)`.
 - [ ] **`engine.py` type mismatch.** `create_db_engine(db_path: str)` calls `db_path.parent`, which
-      only exists on `Path`. Also, nothing calls `create_engine`/`create_all` yet, and the DB file's
+      only exists on `Path` (re-add `from pathlib import Path`, which `ruff --fix` removed). Also, nothing calls `create_engine`/`create_all` yet, and the DB file's
       location isn't decided (should be the OS app-data dir: pass `app.getPath('userData')` from
       Electron as a CLI arg).
 - [ ] **The renderer can't reach the backend.** The CSP in `src/renderer/index.html` is
       `default-src 'self'`, which blocks `fetch('http://localhost:8000')`. Decide on an approach
       (see "Decisions to make") before working around it.
 
-### Schema (`backend/src/verso/adapters/db/models.py`)
-- [ ] Use `Mapped[str | None]` and the like for optional columns; SQLAlchemy 2 infers `nullable`
-      from the annotation, and pyright will then catch `None` bugs.
-- [ ] No `ForeignKey`s: `File.asset_id → assets.id`, `File.derived_from_file_id → files.id`,
-      `Asset.primary_file_id → files.id` (a cycle; needs `use_alter=True` or a nullable column set
-      after insert). Add `relationship()`s too.
+### Schema (`backend/src/verso/adapters/db/models/`)
+- [ ] Optional: drop the explicit `nullable=` arguments and let `Mapped[X]` / `Mapped[X | None]`
+      decide, so the type and the column can't disagree (an explicit `nullable=` overrides the type
+      silently). They match today.
 - [ ] `File.modified_at` should be the file's **filesystem mtime** (set by the scanner), not a server
       default with `onupdate`. Consider separate `created_at` and `updated_at` columns for the row.
 - [ ] Add indexes and constraints: `files.path` unique, an index on `files.sha256` (duplicate
@@ -120,8 +123,6 @@ Ordered roughly by priority. Tick them off here as they get fixed.
 - [ ] `backend.ts` uses 4-space indents and blank-line clutter. Run `npm run format`.
 
 ### Python hygiene
-- [ ] `ruff check` reports 12 errors (unused and duplicate imports, e.g. `health.py:2-3`), all
-      auto-fixable.
 - [ ] `verso/host/` has no `__init__.py` (it works as a namespace package, but is inconsistent).
 - [ ] `pyproject.toml` description is still "Add your description here"; `backend/README.md` is
       empty.
@@ -170,3 +171,16 @@ Ordered roughly by priority. Tick them off here as they get fixed.
 - 2026-12-17: First review by Claude. Scaffold done (Electron starts the backend, watchdog
   shutdown works, initial models). Backend currently fails to start (see Known issues). No
   renderer↔backend communication yet.
+- 2026-12-22: Claude split `models.py` into a `models/` package. All three FKs are in place with
+  relationships: `File.asset` ↔ `Asset.files` (`back_populates`), `File.derived_from_file`
+  (self-referencing, `remote_side`), and `Asset.primary_file` (Claude's worked example of the
+  assets↔files cycle: `use_alter`, `post_update`, `foreign_keys=`). Because two FK paths join the
+  tables, every relationship between them names its `foreign_keys` (as a string on the `Asset`
+  side). Fixed the `app.py` import crash and the column-type `Enum`. Every column's type now
+  matches its nullability (`| None` exactly when nullable).
+  **Decided:** `File.sha256` and `File.mime_type` may be empty (e.g. a file row is saved before it's
+  hashed). Duplicate detection must skip files with no hash, and SQL `NULL = NULL` is never true,
+  so unhashed files never match each other.
+  Python errors weren't showing in VS Code because no Python extension was installed and
+  `backend/.venv` didn't exist on that machine; added the VS Code Python settings and extension
+  recommendations.

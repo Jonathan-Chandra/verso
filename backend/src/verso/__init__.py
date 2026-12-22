@@ -1,7 +1,9 @@
 import argparse
 import threading
+
 from verso.app import create_app
 from verso.host.watchdog import exit_when_parent_dies
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Verso backend")

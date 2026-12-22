@@ -37,16 +37,12 @@ npm run build:linux
 Found in the 2026-12-17 review. Details live in `CLAUDE.md`.
 
 ### Blocking
-- [ ] Fix the backend import crash: `app.py` imports `verso.host.routes`, but routes live in `verso/routes/`; also register the `library` blueprint
+- [ ] Register the `library` blueprint in `app.py`
 - [ ] Handle the `waitForHealth()` result in `src/main/index.ts`: it returns `false` instead of throwing, so the window opens with a dead backend; `return` after `app.quit()`
-- [ ] `models.py`: make the Python enums subclass `enum.Enum`; use SQLAlchemy `Enum` only as the column type
-- [ ] `models.py`: give `raw_metadata` an explicit `JSON` column type
 - [ ] `engine.py`: change the `db_path` type to `Path`; create the DB in the user-data dir passed in from Electron
 - [ ] Renderer can't reach the backend (the CSP `default-src 'self'` blocks it): route calls through IPC → main, and add a per-launch auth token
 
 ### Schema
-- [ ] Use `Mapped[X | None]` for optional columns
-- [ ] Add foreign keys and relationships (`asset_id`, `derived_from_file_id`, `primary_file_id`)
 - [ ] Make `File.modified_at` the filesystem mtime instead of a server default
 - [ ] Add a unique constraint on `files.path` and indexes on `sha256` and `asset_id`
 - [ ] Add an `original` value to `Role`; reorder `DatePrecision`
@@ -61,7 +57,6 @@ Found in the 2026-12-17 review. Details live in `CLAUDE.md`.
 - [ ] Fill in or delete the empty `config.ts` and `env.d.ts`; run `npm run format`
 
 ### Python hygiene
-- [ ] Fix the 12 `ruff check` errors
 - [ ] Add `verso/host/__init__.py`; fill in the `pyproject.toml` description and `backend/README.md`
 - [ ] Add tests (DB layer with in-memory SQLite, plus route tests)
 

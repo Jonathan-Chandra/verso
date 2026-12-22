@@ -1,5 +1,5 @@
-from pathlib import Path
 from sqlalchemy import URL, Engine, create_engine, event
+
 
 def create_db_engine(db_path: str) -> Engine:
     db_path.parent.mkdir(parents=True, exist_ok=True)

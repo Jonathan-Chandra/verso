@@ -1,7 +1,5 @@
 from sanic import Blueprint, Request, json
 from sanic.response import JSONResponse
-from sanic.response import JSONResponse
-
 
 bp = Blueprint("health")
 
